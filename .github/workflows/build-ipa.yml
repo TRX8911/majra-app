@@ -1,22 +1,44 @@
 name: Build Unsigned IPA
-on: [push]
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies and sync iOS
+        run: |
+          npm ci || npm install
+          npx cap sync ios
+          if [ -f "ios/App/Podfile" ]; then
+            cd ios/App && pod install --repo-update || pod install
+          fi
+
       - name: Build Xcode Archive (Unsigned)
         run: |
           cd ios/App
-          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build_out CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build_out CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+          fi
 
       - name: Package into IPA
         run: |
+          APP_PATH=$(find ios/App/build_out -name "App.app" -type d | head -n 1)
+          echo "Found App.app at: $APP_PATH"
           mkdir -p Payload
-          cp -r ios/App/build/Release-iphoneos/App.app Payload/
+          cp -R "$APP_PATH" Payload/
           zip -r Majra.ipa Payload
 
       - name: Upload IPA
